@@ -1,0 +1,67 @@
+name: Crear vídeo 1080p
+on:
+  workflow_dispatch:
+    inputs:
+      titulo:
+        description: Título del vídeo (máximo 100 caracteres)
+        required: true
+        default: Tu primer vídeo
+        type: string
+      guion:
+        description: Guion en castellano (máximo 1600 caracteres, separa escenas con |)
+        required: true
+        default: Bienvenido. Este vídeo se ha creado de forma automática. | La narración y los subtítulos se han sincronizado en castellano.
+        type: string
+permissions:
+  contents: read
+concurrency:
+  group: render-video
+  cancel-in-progress: false
+jobs:
+  render:
+    if: github.event.repository.private == false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      TITULO: ${{ inputs.titulo }}
+      GUION: ${{ inputs.guion }}
+      OMP_NUM_THREADS: '2'
+      IMAGEIO_FFMPEG_EXE: /usr/bin/ffmpeg
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Instalar herramientas libres
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core
+          python -m pip install piper-tts==1.9.3 moviepy==2.2.1 Pillow==11.3.0
+          python -m piper_tts.download_voices es_ES-davefx-medium
+      - name: Generar vídeo
+        run: |
+          python -m py_compile render.py
+          python render.py
+      - name: Verificar resolución, audio y subtítulos
+        run: |
+          ffprobe -v error -show_streams -show_format -of json output/video.mp4 > work/probe.json
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          data = json.loads(Path('work/probe.json').read_text())
+          assert any(x['codec_type']=='video' and x['width']==1920 and x['height']==1080 and x['codec_name']=='h264' for x in data['streams'])
+          assert any(x['codec_type']=='audio' and x['codec_name']=='aac' for x in data['streams'])
+          assert Path('output/subtitulos.srt').stat().st_size>0
+          assert 0 < float(data['format']['duration']) < 121
+          print('MP4 1080p con narración y subtítulos validado')
+          PY
+      - name: Descargar resultado
+        uses: actions/upload-artifact@v4
+        with:
+          name: video-1080p
+          path: output/
+          retention-days: 1
+          compression-level: 0
+          if-no-files-found: error
